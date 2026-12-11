@@ -101,7 +101,7 @@
     <div data-panel="new">
       <div class="card">
         <h2>Ask the agent</h2>
-        <p class="muted">Training: the agent reads the approved POS materials for the role, analyzes needs (T1–T2), and drafts a training package (T4) that is posted to the staff training channel (T5), or holds the case for you (T3). Weekly review: it reads the role's aggregated feedback (T6), finds adoption concerns (T7), and drafts recommendations (T9), or holds them for you (T8).</p>
+        <p class="muted">Training: the agent reads the approved POS materials for the role, analyzes needs (T1–T2), and drafts a training package with its Skill (T4). You approve, edit or reject the Slack post (T5), or it holds the case for you (T3). Weekly review: it reads the role's aggregated feedback (T6), finds adoption concerns (T7), and drafts recommendations (T9), or holds them for you (T8).</p>
         <label for="kind">What should the agent do?</label>
         <select id="kind">
           <option value="training">Make role training (T1–T5)</option>
@@ -163,7 +163,7 @@
   var sb = supabase.createClient(SUPABASE_URL, PUBLISHABLE_KEY);
   var session = null;
   var STATUS_WORDS = { package_ready: "Package ready", held: "Waiting for you", refused: "Refused", paused: "Paused",
-    rejected: "Rejected", closed: "Closed", running: "Running", delivered: "Posted to training channel", completed: "Completed", error: "Error",
+    rejected: "Rejected", closed: "Closed", running: "Running", delivered: "Posted to Slack", completed: "Completed", error: "Error",
     recommendations_ready: "Recommendations ready", recommended: "Recommended", accepted_by_manager: "Accepted", declined: "Declined" };
 
   // ---------- tiny DOM helpers (text only, never innerHTML: hosting-rules.md rule 10) ----------
@@ -266,7 +266,7 @@
       if (!a.ok) { msg($("run-msg"), a.message || "Something went wrong.", "err"); return; }
       msg($("run-msg"), (a.dry_run ? "Test mode: nothing was saved. " : "Saved as a case. ") + "Took " + Math.round((a.ms || 0) / 100) / 10 + " s.", "good");
       $("run-result").appendChild(caseCard({
-        status: a.status, role_id: a.role, request: request, reasons: a.reasons, looked_at: a.looked_at,
+        status: a.status, role_id: $("role").value, request: request, reasons: a.reasons, looked_at: a.looked_at,
         package: a.package, created_at: new Date().toISOString(), id: a.case_id, needs_assessment: a.needs,
         kind: review ? "feedback_review" : "training", concerns: a.concerns, _recs: a.recommendations
       }, !a.dry_run));
@@ -300,6 +300,7 @@
     else if (saved && c.id && c.kind === "feedback_review") loadRecs(recBox, c.id);
     var pkg = renderPackage(c.package); if (pkg && c.status !== "held") card.appendChild(pkg);
     if (saved && c.id && (c.status === "delivered" || c.status === "package_ready")) { var dBox = el("div"); card.appendChild(dBox); loadDelivery(dBox, c); }
+    if (saved && c.id && c.kind !== "feedback_review" && (c.status === "package_ready" || (c.status === "held" && c.needs_assessment))) card.appendChild(followupBox(c));
     if (pkg && c.status === "held") card.appendChild(el("details", null, [el("summary", { text: "Draft package (not verified)" }), pkg]));
     if (c.looked_at && c.looked_at.length) card.appendChild(el("details", null, [el("summary", { text: "What the agent looked at" }), list(c.looked_at)]));
     if (c.decision) card.appendChild(el("p", { class: "muted", text: "Decision: " + c.decision + (c.decided_at ? " on " + when(c.decided_at) : "") + (c.decision_reason ? ". Reason: " + c.decision_reason : "") }));
@@ -312,25 +313,72 @@
   }
 
   // ---------- T5 deliveries ----------
+  function roleName(id) { var o = document.querySelector('#role option[value="' + id + '"]'); return o ? o.textContent : id; }
+  function postText(c) {
+    var p = c.package; if (!p) return "";
+    return ["*" + p.title + "*  (training for " + roleName(c.role_id) + ")", p.intro]
+      .concat((p.steps || []).map(function (s, i) { return (i + 1) + ". [" + s.material_id + "] " + s.instruction; }))
+      .concat([(p.practice && p.practice.length) ? "*Practice:* " + p.practice.join(" / ") : "", p.escalation ? "*When stuck:* " + p.escalation : "",
+        "_Sent by SLO ChangeBridge after the café manager approved it._"]).filter(Boolean).join("\n");
+  }
   function loadDelivery(box, c) {
     sb.from("cb_deliveries").select("*").eq("case_id", c.id).maybeSingle().then(function (r) {
       clear(box);
       if (r.data) {
-        box.appendChild(el("h3", { text: "Posted to the staff training channel" + (r.data.simulated ? " (simulated: Slack not connected)" : "") }));
-        box.appendChild(el("div", { class: "muted", text: when(r.data.delivered_at) + " · " + r.data.cycle }));
+        box.appendChild(el("h3", { text: r.data.simulated ? "Recorded as posted (simulated: Slack not connected then)" : "Posted to Slack #staff-training" }));
+        box.appendChild(el("div", { class: "muted", text: when(r.data.delivered_at) + " · " + r.data.cycle + (r.data.edited ? " · edited by the café manager before posting" : "") }));
         if (r.data.message) box.appendChild(el("div", { class: "post", text: r.data.message }));
-      } else if (c.status === "package_ready") {
-        var out = el("div", { class: "msg" });
-        var b = el("button", { type: "button", text: "Post to training channel", onclick: function () {
-          b.disabled = true; msg(out, "Posting…");
-          callAgent({ action: "deliver", case_id: c.id }).then(function (a) {
-            if (!a.ok) { b.disabled = false; msg(out, a.message || "Couldn't post.", "err"); return; }
-            msg(out, (a.reasons || []).join(" "), "good"); setTimeout(loadCases, 1000);
-          });
-        } });
-        box.appendChild(el("div", { class: "row" }, [b])); box.appendChild(out);
+      } else if (c.status === "package_ready" && c.kind !== "feedback_review") {
+        box.appendChild(checkpointBox(c));
       }
     });
+  }
+
+  // ---------- Human checkpoint before anything reaches staff ----------
+  function checkpointBox(c) {
+    var text = el("textarea", { style: "min-height:180px" }); text.value = postText(c);
+    var why = el("input", { placeholder: "Reason (needed to reject)" });
+    var out = el("div", { class: "msg" });
+    var original = text.value;
+    var post = el("button", { type: "button", class: "ok", text: "Approve & post to Slack", onclick: function () {
+      post.disabled = true; rej.disabled = true; msg(out, "Posting to Slack…");
+      callAgent({ action: "deliver", case_id: c.id, message: text.value.trim() === original.trim() ? undefined : text.value }).then(function (a) {
+        if (!a.ok) { post.disabled = false; rej.disabled = false; msg(out, a.message || (a.reasons || []).join(" ") || "Couldn't post.", "err"); return; }
+        msg(out, (a.reasons || []).join(" "), "good"); setTimeout(loadCases, 1200);
+      });
+    } });
+    var rej = el("button", { type: "button", class: "bad", text: "Reject", onclick: function () {
+      if (why.value.trim().length < 3) { msg(out, "Add a reason to reject.", "err"); return; }
+      post.disabled = true; rej.disabled = true; msg(out, "Recording your rejection…");
+      callAgent({ action: "decide", case_id: c.id, decision: "rejected", reason: why.value.trim() }).then(function (a) {
+        if (!a.ok) { post.disabled = false; rej.disabled = false; msg(out, a.message || "Couldn't save.", "err"); return; }
+        msg(out, (a.reasons || []).join(" ") + (a.lesson ? " The agent learned: “" + a.lesson.lesson + "”" : ""), "good"); setTimeout(loadCases, 1500);
+      });
+    } });
+    return el("div", null, [
+      el("h3", { text: "Your approval: this is exactly what will be posted to Slack #staff-training" }),
+      el("p", { class: "muted", text: "Nothing reaches staff until you click Approve & post. You can edit the message first, or reject it with a reason (the agent learns from rejections)." }),
+      text, el("div", { class: "row" }, [post]), why, el("div", { class: "row" }, [rej]), out
+    ]);
+  }
+
+  // ---------- Memory within a session: follow-up on the same case ----------
+  function followupBox(c) {
+    var t = el("textarea", { placeholder: "e.g. Also cover how modifier prices work, and keep it to 4 steps." });
+    var out = el("div", { class: "msg" });
+    var b = el("button", { type: "button", class: "ghost", text: "Ask the agent to revise", onclick: function () {
+      if (t.value.trim().length < 3) { msg(out, "Write the follow-up first.", "err"); return; }
+      b.disabled = true; msg(out, "Revising, using what this case already found… (10–20 s)");
+      callAgent({ action: "followup", case_id: c.id, text: t.value.trim() }).then(function (a) {
+        b.disabled = false;
+        if (!a.ok) { msg(out, a.message || "Couldn't revise.", "err"); return; }
+        msg(out, (a.reasons || []).join(" ") + " " + (a.looked_at || []).join(" "), "good"); setTimeout(loadCases, 1200);
+      });
+    } });
+    var prior = (c.followups || []).map(function (f) { return el("li", { text: when(f.at) + ": " + f.text }); });
+    return el("details", null, [el("summary", { text: "Ask a follow-up on this case" }),
+      prior.length ? el("div", null, [el("div", { class: "muted", text: "Earlier follow-ups on this case:" }), el("ul", { class: "tight" }, prior)]) : null,
+      t, el("div", { class: "row" }, [b]), out]);
   }
 
   // ---------- T9 recommendations ----------
