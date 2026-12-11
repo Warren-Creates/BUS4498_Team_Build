@@ -26,7 +26,7 @@ GitHub Pages (website) + Supabase project `umrjoowkgipcaxzmumub` (backend).
 |---|---|---|
 | 1 | Foundation: tables, switches, synthetic data, fixed rules file | Built and verified 2026-12-11 |
 | 2 | `agent` Edge Function: T1 → T2 → T3 hold / T4 package, test mode | Built and verified 2026-12-11 (v4) |
-| 3 | Manager website: sign-in, held cases, decisions, switches, lessons, reports | Planned |
+| 3 | Manager website: sign-in, held cases, decisions, switches, lessons, reports | Built and verified 2026-12-11 |
 | 4 | T5–T9: delivery, feedback themes, concerns, recommendations | Planned |
 
 ## Group 1 evidence (2026-12-11)
@@ -51,7 +51,13 @@ Security advisor: new `cb_` objects clean after locking trigger functions; remai
   - Normal — cashier online-order handoff → `package_ready`, cites CSH-04 and CSH-02 (all approved), 9.5 s, 4,700 in / 925 out tokens; misspelled-name feedback question shown as a non-blocking note.
   - Must-escalate — cashier split-bill training → `held` (T3): no approved material covers split payments; unapproved draft CSH-06 not used. 7.8 s, 2,667 in / 518 out tokens.
 
+## Group 3 (2026-12-11)
+- Website: `our_team_agent/index.html`, live at https://warren-creates.github.io/BUS4498_Team_Build/our_team_agent/ (GitHub Pages, main / root).
+- Sign-in: Supabase Auth; reviewer account `manager.test@example.com` (test only) added to `cb_reviewers` as manager. Password is not recorded here.
+- `agent` v5 adds `action: "decide"` (signed-in reviewer only): records decision, reason, who and when. Reject → one lesson in `cb_lessons` (unique per case + outcome). Approve → T4 re-drafted with the manager's note; the code still refuses any unapproved step.
+- Switches, lessons on/off and Report a problem use the signed-in user's row-level security directly.
+- Verified by Warren in the browser, 2026-12-11: real run (cashier split bill) → held; rejected with reason → case `rejected` with decided_by/decided_at/reason stored; lesson "When a cashier training request covers split-bill or split-card payments, … hold the case for the café manager …" saved and shown Active.
+
 ## Setup the team still owes
 - Anthropic API key in Supabase → Edge Functions → Secrets: shared with Event Radar; confirm it is present.
-- Café manager test account in Supabase Auth (needed for group 3).
-- GitHub Pages turned on for `main` / root (needed for group 3).
+- Confirm "Allow new users to sign up" is off in Supabase Auth.
