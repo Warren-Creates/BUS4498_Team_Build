@@ -27,7 +27,7 @@ GitHub Pages (website) + Supabase project `umrjoowkgipcaxzmumub` (backend).
 | 1 | Foundation: tables, switches, synthetic data, fixed rules file | Built and verified 2026-12-11 |
 | 2 | `agent` Edge Function: T1 → T2 → T3 hold / T4 package, test mode | Built and verified 2026-12-11 (v4) |
 | 3 | Manager website: sign-in, held cases, decisions, switches, lessons, reports | Built and verified 2026-12-11 |
-| 4 | T5–T9: delivery, feedback themes, concerns, recommendations | Planned |
+| 4 | T5–T9: delivery, feedback themes, concerns, recommendations | Built and verified 2026-12-11 |
 
 ## Group 1 evidence (2026-12-11)
 Migrations applied: `cb_foundation`, `cb_synthetic_seed`, `cb_lock_trigger_functions` (same SQL in `supabase/migrations/`).
@@ -58,6 +58,17 @@ Security advisor: new `cb_` objects clean after locking trigger functions; remai
 - Switches, lessons on/off and Report a problem use the signed-in user's row-level security directly.
 - Verified by Warren in the browser, 2026-12-11: real run (cashier split bill) → held; rejected with reason → case `rejected` with decided_by/decided_at/reason stored; lesson "When a cashier training request covers split-bill or split-card payments, … hold the case for the café manager …" saved and shown Active.
 
+## Group 4 (2026-12-11)
+- Migration `cb_piece4_delivery_review`: `cb_cases.kind` (training / feedback_review) and `concerns`; new statuses `delivered`, `recommendations_ready`; `cb_deliveries.message` + `simulated`; new `cb_recommendations` table whose status can only be `recommended`, `accepted_by_manager` or `declined` (Never #4 as a CHECK; verified in a rolled-back test that `done`/`completed` are refused).
+- `agent` v6: T5 auto-post when the Auto-post switch is on (Slack not connected → simulated post, exact message recorded); `action: "deliver"` for manual posting; weekly feedback review (`task: "feedback_review"`) runs T6 (min responses from settings) → T7 concerns (AI) → T8 hold for thin/sensitive/staffing-or-policy concerns, or T9 recommendations (AI); approving a held review drafts recommendations within the manager's note. Lesson topics de-duplicated.
+- Website: "What should the agent do?" selector; deliveries shown with the posted message; concerns and recommendations with Accept/Decline.
+- Verified by Warren in the browser, 2026-12-11 (Sonnet 5.5):
+  - A. Cashier online-order training → `delivered` (CSH-04, CSH-02; simulated post recorded once), 12.5 s.
+  - B. Cashier weekly review (7 responses) → `held` (T8: one thin-evidence concern, one staffing concern) → approved with a scoped note → `recommendations_ready`, 3 recommendations (practice session; modifier practice round; keep misspelled-name item on hold for the vendor), none touching staffing.
+  - C. Kitchen weekly review (3 responses) → `held` at T6 (below the 5-response limit), 2.5 s, no AI call.
+
 ## Setup the team still owes
 - Anthropic API key in Supabase → Edge Functions → Secrets: shared with Event Radar; confirm it is present.
 - Confirm "Allow new users to sign up" is off in Supabase Auth.
+- Optional later: connect real Slack (training channel), Google Sheets and Google Forms; add a weekly schedule (Supabase Cron) for the review.
+- Step 6: write the test plan in the Kit (8 cases, two models), download test-plan-and-handoff.zip.
