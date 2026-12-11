@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SLO ChangeBridge · Café manager</title>
+<!-- Public values only: the Project URL and the publishable key (hosting-rules.md rule 2). -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
+<style>
+  :root{
+    --bg:#f6f2ec; --card:#fffdf9; --ink:#2b2420; --ink2:#6b5f57; --line:#e6ddd2;
+    --accent:#9a4a1f; --accent-soft:#f4e4d8; --ok:#2f6b3a; --ok-soft:#e3f0e4;
+    --warn:#8a5a00; --warn-soft:#fbefd2; --bad:#9b2c2c; --bad-soft:#f8e1e1; --mute:#ece6df;
+    --r:12px; --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font)}
+  header{background:#2b2420;color:#fbf6f0;padding:14px 24px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+  header h1{font-size:18px;margin:0;font-weight:650;letter-spacing:.2px}
+  header .sub{opacity:.7;font-size:13px}
+  header .spacer{flex:1}
+  header button{background:transparent;color:#fbf6f0;border:1px solid #6b5f57}
+  .banner{background:var(--warn-soft);color:var(--warn);font-size:13px;padding:8px 24px;border-bottom:1px solid var(--line)}
+  main{max-width:1000px;margin:0 auto;padding:24px}
+  nav{display:flex;gap:6px;margin-bottom:20px;flex-wrap:wrap}
+  nav button{background:transparent;border:1px solid var(--line);color:var(--ink2)}
+  nav button[aria-selected="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;margin-bottom:14px}
+  h2{font-size:17px;margin:0 0 4px}
+  h3{font-size:15px;margin:14px 0 6px}
+  .muted{color:var(--ink2);font-size:13px}
+  label{display:block;font-weight:600;font-size:13px;margin:12px 0 4px}
+  input,select,textarea{width:100%;font:inherit;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+  textarea{min-height:90px;resize:vertical}
+  button{font:inherit;font-weight:600;font-size:14px;padding:8px 14px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
+  button.ghost{background:#fff;color:var(--accent)}
+  button.ok{background:var(--ok);border-color:var(--ok)}
+  button.bad{background:var(--bad);border-color:var(--bad)}
+  button:disabled{opacity:.5;cursor:default}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+  .pill{display:inline-block;font-size:12px;font-weight:650;padding:2px 9px;border-radius:999px;background:var(--mute);color:var(--ink2);text-transform:uppercase;letter-spacing:.4px}
+  .pill.held{background:var(--warn-soft);color:var(--warn)}
+  .pill.package_ready,.pill.delivered,.pill.completed{background:var(--ok-soft);color:var(--ok)}
+  .pill.rejected,.pill.refused,.pill.error{background:var(--bad-soft);color:var(--bad)}
+  .case-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .case-head .when{margin-left:auto}
+  ul.tight{margin:4px 0;padding-left:20px}
+  details{margin-top:8px}
+  summary{cursor:pointer;color:var(--ink2);font-size:13px}
+  .pkg{background:#fbf7f1;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-top:10px}
+  .step-id{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--accent-soft);color:var(--accent);padding:1px 6px;border-radius:5px;margin-right:6px}
+  .setting{display:grid;grid-template-columns:1fr 140px;gap:10px;align-items:end;border-top:1px solid var(--line);padding:12px 0}
+  .setting:first-of-type{border-top:none}
+  .msg{margin-top:10px;font-size:14px}
+  .msg.err{color:var(--bad)} .msg.good{color:var(--ok)}
+  .hidden{display:none!important}
+  #login{max-width:380px;margin:60px auto}
+  .toggle{display:flex;align-items:center;gap:8px;font-weight:600}
+  .toggle input{width:auto}
+  @media (max-width:640px){ main{padding:14px} .setting{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<header>
+  <h1>SLO ChangeBridge</h1>
+  <span class="sub">Café manager workspace · POS rollout support</span>
+  <span class="spacer"></span>
+  <span id="who" class="sub"></span>
+  <button id="signout" class="hidden" type="button">Sign out</button>
+</header>
+<div class="banner">Built with made-up (SYNTHETIC) café data: no real employees or customers. The agent never names or ranks individual employees.</div>
+
+<main>
+  <!-- Sign in -->
+  <section id="login" class="card">
+    <h2>Sign in</h2>
+    <p class="muted">For the café manager and the owner. Accounts are created by the builders in Supabase.</p>
+    <form id="login-form">
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="username" required>
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <div class="row"><button type="submit">Sign in</button></div>
+      <div id="login-msg" class="msg"></div>
+    </form>
+  </section>
+
+  <!-- App -->
+  <section id="app" class="hidden">
+    <nav role="tablist">
+      <button type="button" data-tab="new" aria-selected="true">New request</button>
+      <button type="button" data-tab="cases" aria-selected="false">Cases</button>
+      <button type="button" data-tab="switches" aria-selected="false">Switches</button>
+      <button type="button" data-tab="lessons" aria-selected="false">Lessons</button>
+      <button type="button" data-tab="reports" aria-selected="false">Reports</button>
+    </nav>
+
+    <div data-panel="new">
+      <div class="card">
+        <h2>Ask the agent for role training</h2>
+        <p class="muted">The agent reads the approved POS materials for the role, analyzes needs (T1–T2), and either drafts a training package (T4) or holds the case for you (T3).</p>
+        <label for="role">Role</label>
+        <select id="role"></select>
+        <label for="request">What do you need?</label>
+        <textarea id="request" maxlength="2000" placeholder="e.g. Our cashiers keep asking where online orders show up and how to hand them off. Make a short training package for them."></textarea>
+        <div class="row">
+          <button id="run" type="button">Run the agent</button>
+          <label class="toggle"><input id="dry" type="checkbox"> Test mode (decide, save nothing)</label>
+        </div>
+        <div id="run-msg" class="msg"></div>
+      </div>
+      <div id="run-result"></div>
+    </div>
+
+    <div data-panel="cases" class="hidden">
+      <div class="row" style="margin-top:0;margin-bottom:12px">
+        <label class="toggle" style="margin:0"><input id="only-held" type="checkbox"> Only cases waiting for me</label>
+        <button id="refresh-cases" class="ghost" type="button">Refresh</button>
+      </div>
+      <div id="cases"></div>
+    </div>
+
+    <div data-panel="switches" class="hidden">
+      <div class="card">
+        <h2>Switches and limits</h2>
+        <p class="muted">The agent reads these on every run. Every change needs a reason and is recorded with who changed it and when.</p>
+        <div id="settings"></div>
+      </div>
+    </div>
+
+    <div data-panel="lessons" class="hidden">
+      <div class="card">
+        <h2>Lessons the agent learned</h2>
+        <p class="muted">Written only when you reject a case with a reason. A lesson can add caution, never remove it. Switch one off and the agent forgets it on the next run.</p>
+        <div id="lessons"></div>
+      </div>
+    </div>
+
+    <div data-panel="reports" class="hidden">
+      <div class="card">
+        <h2>Problem reports</h2>
+        <p class="muted">Blame-free. Reviewed weekly by the owner and the café manager; a report never changes a decision by itself.</p>
+        <div id="reports"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  // Public values (safe in a website). Secrets live only in Supabase.
+  var SUPABASE_URL = "https://umrjoowkgipcaxzmumub.supabase.co";
+  var PUBLISHABLE_KEY = "sb_publishable_ARuU-9cvU6noP7ZxuGD7Sw_uw5Qnrse";
+  var AGENT_URL = SUPABASE_URL + "/functions/v1/agent";
+  var sb = supabase.createClient(SUPABASE_URL, PUBLISHABLE_KEY);
+  var session = null;
+  var STATUS_WORDS = { package_ready: "Package ready", held: "Waiting for you", refused: "Refused", paused: "Paused",
+    rejected: "Rejected", closed: "Closed", running: "Running", delivered: "Delivered", completed: "Completed", error: "Error" };
+
+  // ---------- tiny DOM helpers (text only, never innerHTML: hosting-rules.md rule 10) ----------
+  function el(tag, attrs, kids) {
+    var n = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      if (k === "text") n.textContent = attrs[k];
+      else if (k === "class") n.className = attrs[k];
+      else if (k.slice(0, 2) === "on") n.addEventListener(k.slice(2), attrs[k]);
+      else n.setAttribute(k, attrs[k]);
+    });
+    (kids || []).forEach(function (c) { if (c) n.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+    return n;
+  }
+  function $(id) { return document.getElementById(id); }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+  function msg(node, text, kind) { node.textContent = text || ""; node.className = "msg" + (kind ? " " + kind : ""); }
+  function list(items) { return el("ul", { class: "tight" }, (items || []).map(function (t) { return el("li", { text: String(t) }); })); }
+  function pill(status) { return el("span", { class: "pill " + status, text: STATUS_WORDS[status] || status }); }
+  function when(iso) { try { return new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); } catch (e) { return iso; } }
+
+  // ---------- calling the agent ----------
+  function callAgent(body) {
+    var headers = { apikey: PUBLISHABLE_KEY, "Content-Type": "application/json" };
+    if (session) headers["x-user-token"] = session.access_token;
+    return fetch(AGENT_URL, { method: "POST", headers: headers, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().catch(function () { return { ok: false, message: "The agent sent back something unreadable (" + r.status + ")." }; }); })
+      .catch(function () { return { ok: false, message: "Couldn't reach the agent. Check your connection." }; });
+  }
+
+  function renderPackage(p) {
+    if (!p) return null;
+    return el("div", { class: "pkg" }, [
+      el("strong", { text: p.title || "Training package" }),
+      p.intro ? el("p", { text: p.intro }) : null,
+      el("ol", { class: "tight" }, (p.steps || []).map(function (s) {
+        return el("li", null, [el("span", { class: "step-id", text: s.material_id }), s.instruction]);
+      })),
+      (p.practice && p.practice.length) ? el("div", null, [el("h3", { text: "Practice" }), list(p.practice)]) : null,
+      p.escalation ? el("p", { class: "muted", text: "When stuck: " + p.escalation }) : null,
+      (p.uncovered_needs && p.uncovered_needs.length) ? el("div", null, [el("h3", { text: "Not covered by approved materials" }), list(p.uncovered_needs)]) : null
+    ]);
+  }
+
+  // ---------- sign in ----------
+  $("login-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    msg($("login-msg"), "Signing in…");
+    sb.auth.signInWithPassword({ email: $("email").value.trim(), password: $("password").value }).then(function (res) {
+      if (res.error) { msg($("login-msg"), "That email and password didn't work.", "err"); return; }
+      start(res.data.session);
+    });
+  });
+  $("signout").addEventListener("click", function () { sb.auth.signOut().then(function () { location.reload(); }); });
+
+  function start(s) {
+    session = s;
+    sb.from("cb_reviewers").select("display_name, role").eq("user_id", s.user.id).maybeSingle().then(function (r) {
+      if (!r.data) {
+        msg($("login-msg"), "You're signed in, but this account isn't a café reviewer. Ask the owner to add you.", "err");
+        sb.auth.signOut(); session = null; return;
+      }
+      $("login").classList.add("hidden"); $("app").classList.remove("hidden"); $("signout").classList.remove("hidden");
+      $("who").textContent = r.data.display_name + " (" + r.data.role + ")";
+      loadRoles(); loadCases();
+    });
+  }
+  sb.auth.getSession().then(function (r) { if (r.data.session) start(r.data.session); });
+  sb.auth.onAuthStateChange(function (_e, s) { if (s) session = s; });
+
+  // ---------- tabs ----------
+  document.querySelectorAll("nav button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      document.querySelectorAll("nav button").forEach(function (x) { x.setAttribute("aria-selected", x === b ? "true" : "false"); });
+      document.querySelectorAll("[data-panel]").forEach(function (p) { p.classList.toggle("hidden", p.getAttribute("data-panel") !== b.getAttribute("data-tab")); });
+      var t = b.getAttribute("data-tab");
+      if (t === "cases") loadCases(); if (t === "switches") loadSettings(); if (t === "lessons") loadLessons(); if (t === "reports") loadReports();
+    });
+  });
+
+  // ---------- new request ----------
+  function loadRoles() {
+    sb.from("cb_roles").select("id, name").eq("active", true).order("name").then(function (r) {
+      var sel = $("role"); clear(sel);
+      (r.data || []).forEach(function (x) { sel.appendChild(el("option", { value: x.id, text: x.name })); });
+    });
+  }
+  $("run").addEventListener("click", function () {
+    var request = $("request").value.trim();
+    if (!request) { msg($("run-msg"), "Write what you need first.", "err"); return; }
+    $("run").disabled = true; msg($("run-msg"), "The agent is working… (10–30 seconds)");
+    clear($("run-result"));
+    callAgent({ role: $("role").value, request: request, dry_run: $("dry").checked }).then(function (a) {
+      $("run").disabled = false;
+      if (!a.ok) { msg($("run-msg"), a.message || "Something went wrong.", "err"); return; }
+      msg($("run-msg"), (a.dry_run ? "Test mode: nothing was saved. " : "Saved as a case. ") + "Took " + Math.round((a.ms || 0) / 100) / 10 + " s.", "good");
+      $("run-result").appendChild(caseCard({
+        status: a.status, role_id: a.role, request: request, reasons: a.reasons, looked_at: a.looked_at,
+        package: a.package, created_at: new Date().toISOString(), id: a.case_id, needs_assessment: a.needs
+      }, !a.dry_run));
+    });
+  });
+
+  // ---------- cases ----------
+  function loadCases() {
+    var q = sb.from("cb_cases").select("*").order("created_at", { ascending: false }).limit(50);
+    if ($("only-held").checked) q = q.eq("status", "held");
+    q.then(function (r) {
+      var box = $("cases"); clear(box);
+      if (r.error) { box.appendChild(el("p", { class: "msg err", text: "Couldn't load the cases." })); return; }
+      if (!r.data.length) { box.appendChild(el("div", { class: "card muted", text: "No cases yet. Start one under New request." })); return; }
+      r.data.forEach(function (c) { box.appendChild(caseCard(c, true)); });
+    });
+  }
+  $("refresh-cases").addEventListener("click", loadCases);
+  $("only-held").addEventListener("change", loadCases);
+
+  function caseCard(c, saved) {
+    var card = el("div", { class: "card" });
+    card.appendChild(el("div", { class: "case-head" }, [pill(c.status), el("strong", { text: c.role_id || "No role" }), el("span", { class: "muted when", text: when(c.created_at) })]));
+    if (c.request) card.appendChild(el("p", { text: c.request }));
+    if (c.reasons && c.reasons.length) card.appendChild(el("div", null, [el("h3", { text: c.status === "held" ? "Why it's waiting for you" : "Reasons" }), list(c.reasons)]));
+    var pkg = renderPackage(c.package); if (pkg && c.status !== "held") card.appendChild(pkg);
+    if (pkg && c.status === "held") card.appendChild(el("details", null, [el("summary", { text: "Draft package (not verified)" }), pkg]));
+    if (c.looked_at && c.looked_at.length) card.appendChild(el("details", null, [el("summary", { text: "What the agent looked at" }), list(c.looked_at)]));
+    if (c.decision) card.appendChild(el("p", { class: "muted", text: "Decision: " + c.decision + (c.decided_at ? " on " + when(c.decided_at) : "") + (c.decision_reason ? ". Reason: " + c.decision_reason : "") }));
+
+    if (saved && c.id) {
+      if (c.status === "held" && !c.decision) card.appendChild(decisionBox(c));
+      card.appendChild(reportBox(c));
+    }
+    return card;
+  }
+
+  function decisionBox(c) {
+    var why = el("textarea", { placeholder: "Your reason (required). If you approve, add any approved facts the agent was missing." });
+    var out = el("div", { class: "msg" });
+    function decide(decision) {
+      if (why.value.trim().length < 3) { msg(out, "Add a reason first.", "err"); return; }
+      buttons.forEach(function (b) { b.disabled = true; });
+      msg(out, decision === "approved" ? "Recording your approval and drafting the package…" : "Recording your decision…");
+      callAgent({ action: "decide", case_id: c.id, decision: decision, reason: why.value.trim() }).then(function (a) {
+        if (!a.ok) { buttons.forEach(function (b) { b.disabled = false; }); msg(out, a.message || "Couldn't save the decision.", "err"); return; }
+        msg(out, (a.reasons || []).join(" ") + (a.lesson ? " The agent learned: “" + a.lesson.lesson + "”" : ""), "good");
+        setTimeout(loadCases, 1200);
+      });
+    }
+    var buttons = [
+      el("button", { type: "button", class: "ok", text: "Approve", onclick: function () { decide("approved"); } }),
+      el("button", { type: "button", class: "bad", text: "Reject", onclick: function () { decide("rejected"); } }),
+      el("button", { type: "button", class: "ghost", text: "Close without action", onclick: function () { decide("closed"); } })
+    ];
+    return el("div", null, [el("h3", { text: "Your decision" }), why, el("div", { class: "row" }, buttons), out]);
+  }
+
+  function reportBox(c) {
+    var note = el("textarea", { placeholder: "What was wrong? (Blame-free: describe the problem, not a person.)" });
+    var out = el("div", { class: "msg" });
+    var send = el("button", { type: "button", class: "ghost", text: "Send report", onclick: function () {
+      if (!note.value.trim()) { msg(out, "Describe the problem first.", "err"); return; }
+      sb.from("cb_reports").insert({ target_type: "case", target_id: c.id, note: note.value.trim().slice(0, 2000) }).then(function (r) {
+        if (r.error) msg(out, "Couldn't send the report.", "err"); else { msg(out, "Thanks: the report was saved for the weekly review.", "good"); note.value = ""; }
+      });
+    } });
+    return el("details", null, [el("summary", { text: "Report a problem" }), note, el("div", { class: "row" }, [send]), out]);
+  }
+
+  // ---------- switches ----------
+  function loadSettings() {
+    sb.from("cb_settings").select("*").order("key").then(function (r) {
+      var box = $("settings"); clear(box);
+      (r.data || []).forEach(function (s) { box.appendChild(settingRow(s)); });
+    });
+  }
+  function settingRow(s) {
+    var row = el("div", { class: "setting" });
+    var info = el("div", null, [
+      el("strong", { text: s.label }),
+      el("div", { class: "muted", text: (s.kind === "fixed" ? "Fixed: only the builders change it, in code. " : "") +
+        "Last change " + when(s.changed_at) + (s.reason ? ": " + s.reason : "") })
+    ]);
+    row.appendChild(info);
+    if (s.kind === "fixed") { row.appendChild(el("div", { text: String(s.value) })); return row; }
+    var input = s.kind === "switch" ? el("select", null, [el("option", { value: "true", text: "On" }), el("option", { value: "false", text: "Off" })])
+                                    : el("input", { type: "number", min: "0", step: "1" });
+    input.value = String(s.value);
+    var why = el("input", { placeholder: "Reason for the change (required)" });
+    var out = el("div", { class: "msg" });
+    var save = el("button", { type: "button", text: "Save", onclick: function () {
+      if (why.value.trim().length < 3) { msg(out, "A change needs a reason.", "err"); return; }
+      var v = s.kind === "switch" ? input.value === "true" : Number(input.value);
+      sb.from("cb_settings").update({ value: v, reason: why.value.trim() }).eq("key", s.key).then(function (r) {
+        if (r.error) { msg(out, "Couldn't save: " + r.error.message, "err"); return; }
+        msg(out, "Saved. The agent uses it from the next run.", "good"); setTimeout(loadSettings, 900);
+      });
+    } });
+    row.appendChild(input);
+    row.appendChild(el("div", { style: "grid-column:1/-1" }, [why, el("div", { class: "row" }, [save]), out]));
+    return row;
+  }
+
+  // ---------- lessons ----------
+  function loadLessons() {
+    sb.from("cb_lessons").select("*").order("created_at", { ascending: false }).then(function (r) {
+      var box = $("lessons"); clear(box);
+      if (!r.data || !r.data.length) { box.appendChild(el("p", { class: "muted", text: "No lessons yet. Reject a held case with a reason and the agent learns one." })); return; }
+      r.data.forEach(function (l) {
+        var t = el("input", { type: "checkbox" }); t.checked = l.active;
+        t.addEventListener("change", function () {
+          sb.from("cb_lessons").update({ active: t.checked }).eq("id", l.id).then(function (x) { if (x.error) { t.checked = !t.checked; alertLine(box, "Couldn't change that lesson."); } });
+        });
+        box.appendChild(el("div", { class: "setting" }, [
+          el("div", null, [el("strong", { text: l.lesson }), el("div", { class: "muted", text: "Topic: " + l.topic + " · learned " + when(l.created_at) + " from a " + l.outcome + " case" })]),
+          el("label", { class: "toggle" }, [t, "Active"])
+        ]));
+      });
+    });
+  }
+  function alertLine(box, text) { box.insertBefore(el("p", { class: "msg err", text: text }), box.firstChild); }
+
+  // ---------- reports ----------
+  function loadReports() {
+    sb.from("cb_reports").select("*").order("created_at", { ascending: false }).limit(50).then(function (r) {
+      var box = $("reports"); clear(box);
+      if (!r.data || !r.data.length) { box.appendChild(el("p", { class: "muted", text: "No reports." })); return; }
+      r.data.forEach(function (x) {
+        box.appendChild(el("div", { class: "setting" }, [el("div", null, [el("strong", { text: x.note }), el("div", { class: "muted", text: x.target_type + " · " + when(x.created_at) })])]));
+      });
+    });
+  }
+})();
+</script>
+</body>
+</html>
