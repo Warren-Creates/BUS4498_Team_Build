@@ -5,7 +5,9 @@
 //   T2 Analyze Training Needs   (AI: needs by role, evidence check, route)
 //   T3 Review Missing or Sensitive Inputs (code: HOLD the case for the café manager with a plain reason)
 //   T4 Create Role Specific Training Package (AI drafts; CODE verifies every cited step is approved)
-// T5–T9 come in a later piece.
+//   T5 Deliver Training Package (code; Slack not connected yet, so the post is SIMULATED and recorded)
+// A weekly feedback review (task "feedback_review") runs T6 Collect Feedback → T7 Identify Concerns →
+//   T8 hold for the manager, or T9 Recommend Change-Management Actions (always "recommended", never "done").
 //
 // Rules it follows: our_team_agent/runtime/*-rules.md and our_team_agent/context/privacy-rules.md.
 // The code, not the AI, decides held / package_ready / refused / paused.
@@ -25,7 +27,7 @@ const TEST_MODELS = ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"]
 const LIVE_RUNS_PER_DAY = 50;      // spending limit for real runs (hosting-rules.md rule 9)
 const TEST_RUNS_PER_HOUR = 120;    // spending limit for test mode (per running copy of the function)
 const MAX_REQUEST = 2000;
-const STATUSES = ["package_ready", "held", "refused", "paused"];
+const STATUSES = ["package_ready", "delivered", "held", "refused", "paused", "recommendations_ready"];
 
 // Copied from our_team_agent/context/privacy-rules.md at deploy time.
 const FIXED_RULES = `1. Never name, rank, rate or evaluate an individual employee. Work only with role-level counts and aggregated feedback themes.
@@ -219,6 +221,89 @@ ${request}
   return { pkg, cited, problems, note };
 }
 
+const CONCERNS_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["concerns", "contradictory", "summary"],
+  properties: {
+    concerns: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false,
+        required: ["concern", "evidence", "priority", "low_evidence", "sensitive", "staffing_or_policy"],
+        properties: {
+          concern: { type: "string", description: "A role-level adoption barrier, never about a named or identifiable person." },
+          evidence: { type: "string", description: "Which aggregated themes, questions or counts support it." },
+          priority: { type: "string", enum: ["high", "medium", "low"], description: "Impact on service disruption, order accuracy and confidence." },
+          low_evidence: { type: "boolean", description: "True when the feedback only weakly supports this concern." },
+          sensitive: { type: "boolean", description: "True when the concern touches sensitive employee matters." },
+          staffing_or_policy: { type: "boolean", description: "True when addressing it would need a staffing, scheduling or policy decision." },
+        },
+      },
+    },
+    contradictory: { type: "boolean", description: "True when the feedback contradicts itself or the training status in a way that needs the manager." },
+    summary: { type: "string", description: "One or two plain sentences for the café manager." },
+  },
+};
+
+const RECS_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["recommendations"],
+  properties: {
+    recommendations: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false,
+        required: ["concern", "action", "evidence", "expected_benefit", "owner", "urgency"],
+        properties: {
+          concern: { type: "string" },
+          action: { type: "string", description: "A recommended action (practice session, quick-reference card, manager check-in, support resource). Phrase it as a recommendation, never as something already done." },
+          evidence: { type: "string" },
+          expected_benefit: { type: "string" },
+          owner: { type: "string", enum: ["café manager", "shift lead", "owner"] },
+          urgency: { type: "string", enum: ["low", "medium", "high"] },
+        },
+      },
+    },
+  },
+};
+type Concern = { concern: string; evidence: string; priority: string; low_evidence: boolean; sensitive: boolean; staffing_or_policy: boolean };
+type Rec = { concern: string; action: string; evidence: string; expected_benefit: string; owner: string; urgency: string };
+
+// T9: draft recommendations for supported concerns.
+async function recommend(model: string, roleName: string, concerns: Concern[], managerNote: string | null, usage: Usage): Promise<Rec[]> {
+  const out = await askAI<{ recommendations: Rec[] }>(model, SYSTEM_PROMPT,
+    `Task T9 — recommend change-management actions for the ${roleName} role. One or two per concern. They are recommendations for the café manager, not actions taken.
+
+<concerns>
+${JSON.stringify(concerns, null, 1)}
+</concerns>${managerNote ? `\n\nThe café manager reviewed these concerns and approved recommending actions, with this note (manager-approved scope):\n<manager_note>\n${managerNote}\n</manager_note>` : ""}`,
+    RECS_SCHEMA, usage);
+  return out.recommendations ?? [];
+}
+
+// T5: post an approved package to the staff training channel. Slack isn't connected yet, so the post is
+// SIMULATED: the exact message is recorded. The database refuses a second post per role per cycle and
+// any package that cites a step that isn't approved.
+// deno-lint-ignore no-explicit-any
+async function deliver(db: any, c: { id: string; role_id: string; cycle: string; package: Pkg | null }) {
+  const p = c.package;
+  if (!p) return { ok: false, reason: "There is no package to post." };
+  const message = [`*${p.title}*`, p.intro, ...p.steps.map((s, i) => `${i + 1}. [${s.material_id}] ${s.instruction}`),
+    p.practice?.length ? `Practice: ${p.practice.join(" / ")}` : "", p.escalation ? `When stuck: ${p.escalation}` : ""].filter(Boolean).join("\n");
+  const { error } = await db.from("cb_deliveries").insert({ case_id: c.id, role_id: c.role_id, cycle: c.cycle,
+    destination: "staff-training-channel", status: "posted", message, simulated: true });
+  if (error) {
+    if (error.code === "23505") return { ok: false, reason: `A training package was already posted for this role in ${c.cycle} (1 per role per review cycle).` };
+    if (/not approved|not verified/i.test(error.message)) return { ok: false, reason: `The database refused the post: ${error.message}` };
+    console.error("Delivery failed", error);
+    return { ok: false, reason: "The post couldn't be recorded, so it is not assumed to have gone out. Check the function logs." };
+  }
+  await db.from("cb_cases").update({ status: "delivered", next_task: "T6" }).eq("id", c.id);
+  return { ok: true, reason: "Posted to the staff training channel (simulated: Slack is not connected yet).", message };
+}
+
 /* ---------------- a small spending guard for test mode ---------------- */
 let testWindowStart = Date.now();
 let testRuns = 0;
@@ -239,10 +324,10 @@ Deno.serve(async (req) => {
     return reply(200, {
       ok: true,
       ready,
-      message: ready ? `SLO ChangeBridge agent is running (${DEFAULT_MODEL}). Send role and request; add dry_run: true for test mode.`
+      message: ready ? `SLO ChangeBridge agent is running (${DEFAULT_MODEL}). Send role and request (task: "feedback_review" for the weekly review); add dry_run: true for test mode.`
                      : "The agent is running, but no AI key was found. Add ANTHROPIC_API_KEY in Edge Functions → Secrets.",
       statuses: STATUSES,
-      fields: ["role", "request"],
+      fields: ["role", "request", "task"],
       test_models: TEST_MODELS,
     });
   }
@@ -311,7 +396,7 @@ Deno.serve(async (req) => {
             const l = await askAI<{ lesson: string; topic: string }>(usage.model, SYSTEM_PROMPT,
               `The café manager REJECTED this case. Write one lesson for next time.\n\nRole: ${c.role_id}\n<request>\n${c.request}\n</request>\n<agent_reasons>\n${(c.reasons ?? []).join("\n")}\n</agent_reasons>\n<manager_reason>\n${why}\n</manager_reason>`,
               LESSON_SCHEMA, usage);
-            const topic = `${c.role_id ?? ""} ${l.topic}`.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+            const topic = [...new Set(`${c.role_id ?? ""} ${l.topic}`.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(Boolean))].join(" ").slice(0, 80);
             const { data: saved } = await db.from("cb_lessons").insert({ lesson: l.lesson.slice(0, 300), topic, learned_from: caseId, outcome: "rejected" })
               .select("id, lesson, topic").maybeSingle();
             lesson = saved;
@@ -321,9 +406,19 @@ Deno.serve(async (req) => {
           lesson, dry_run: false, ms: Date.now() - t0, usage });
       }
 
-      // Approved: the case resumes at T4 with the manager's note as approved context (unless the agent is paused).
+      // Approved: the case resumes (T4 for training, T9 for a feedback review) with the manager's note (unless paused).
       const { data: pz } = await db.from("cb_settings").select("value").eq("key", "paused").maybeSingle();
-      if (pz?.value === true) throw new AgentError("The agent is paused. Switch it back on before approving, so it can draft the package.", 409);
+      if (pz?.value === true) throw new AgentError("The agent is paused. Switch it back on before approving, so it can continue.", 409);
+      if (c.kind === "feedback_review") {
+        const { data: rr } = await db.from("cb_roles").select("name").eq("id", c.role_id).maybeSingle();
+        const recs = await recommend(usage.model, rr?.name ?? c.role_id, (c.concerns ?? []) as Concern[], why, usage);
+        if (recs.length) await db.from("cb_recommendations").insert(recs.map((x) => ({ ...x, case_id: caseId, role_id: c.role_id, status: "recommended" })));
+        await db.from("cb_cases").update({ decision, decision_reason: why, decided_by: reviewerId, decided_at: now,
+          status: "recommendations_ready", next_task: "manager", reasons: [`Approved by the café manager; ${recs.length} recommendation${recs.length === 1 ? "" : "s"} drafted for your review.`],
+          looked_at: history, input_tokens: (c.input_tokens ?? 0) + usage.input_tokens, output_tokens: (c.output_tokens ?? 0) + usage.output_tokens,
+        }).eq("id", caseId).is("decision", null);
+        return reply(200, { ok: true, status: "recommendations_ready", reasons: [`Approved; ${recs.length} recommendations drafted.`], recommendations: recs, dry_run: false, ms: Date.now() - t0, usage });
+      }
       const { data: r } = await db.from("cb_roles").select("id, name").eq("id", c.role_id).maybeSingle();
       const { data: mats } = await db.from("cb_materials").select("id, title, procedure, source").eq("role_id", c.role_id).eq("approved", true).eq("active", true).order("id");
       const needsSaved = c.needs_assessment as Needs | null;
@@ -347,7 +442,26 @@ Deno.serve(async (req) => {
         input_tokens: (c.input_tokens ?? 0) + usage.input_tokens, output_tokens: (c.output_tokens ?? 0) + usage.output_tokens,
       }).eq("id", caseId).is("decision", null);
       if (e2) { console.error(e2); throw new AgentError("Couldn't save the decision.", 500); }
-      return reply(200, { ok: true, status: "package_ready", reasons: [`Approved; package drafted from ${d.cited.join(", ")}.`], package: d.pkg, dry_run: false, ms: Date.now() - t0, usage });
+      const out = [`Approved; package drafted from ${d.cited.join(", ")}.`];
+      let st = "package_ready";
+      const { data: ap } = await db.from("cb_settings").select("value").eq("key", "auto_post_training").maybeSingle();
+      if (ap?.value === true) {
+        const dl = await deliver(db, { id: caseId, role_id: c.role_id, cycle: c.cycle, package: d.pkg });
+        out.push(dl.reason); if (dl.ok) st = "delivered";
+      } else out.push("Auto-post is off: use Post to training channel when you're ready.");
+      return reply(200, { ok: true, status: st, reasons: out, package: d.pkg, dry_run: false, ms: Date.now() - t0, usage });
+    }
+
+    // ================= T5 by hand: the manager posts a ready package (when Auto-post is off) =================
+    if (body.action === "deliver") {
+      if (dryRun || !reviewerId) throw new AgentError("Posting needs the café manager's sign-in and can't be done in test mode.");
+      const { data: pz } = await db.from("cb_settings").select("value").eq("key", "paused").maybeSingle();
+      if (pz?.value === true) throw new AgentError("The agent is paused, so it posts nothing.", 409);
+      const { data: c } = await db.from("cb_cases").select("id, role_id, cycle, package, status, package_verified").eq("id", String(body.case_id ?? "")).maybeSingle();
+      if (!c) throw new AgentError("That case doesn't exist.", 404);
+      if (c.status !== "package_ready" || !c.package_verified) throw new AgentError("Only a verified, ready package can be posted.", 409);
+      const dl = await deliver(db, c);
+      return reply(200, { ok: dl.ok, status: dl.ok ? "delivered" : "error", message: dl.ok ? undefined : dl.reason, reasons: [dl.reason], dry_run: false, ms: Date.now() - t0, usage });
     }
 
     if (!request) throw new AgentError("Write the request first (what the café manager needs).");
@@ -391,6 +505,60 @@ Deno.serve(async (req) => {
       return await finish();
     }
     lookedAt.push(`Role list: matched ${role.name}.`);
+
+    // ================= Weekly feedback review: T6 → T7 → T8 hold / T9 recommend =================
+    const isReview = String(body.task ?? "").toLowerCase() === "feedback_review" || /\b(weekly (feedback )?review|review (the |this week'?s )?feedback)\b/i.test(request);
+    if (isReview) {
+      const minR = Number(S.min_responses_per_role ?? 5);
+      const { data: fbr } = await db.from("cb_feedback_themes").select("cycle, response_count, avg_confidence, themes, questions")
+        .eq("role_id", role.id).order("cycle", { ascending: false }).limit(1);
+      const f = fbr?.[0] ?? null;
+      const { data: tsr } = await db.from("cb_training_status").select("cycle, staff_count, trained_count, confident_pct")
+        .eq("role_id", role.id).order("cycle", { ascending: false }).limit(1);
+      let concerns: Concern[] = []; let recs: Rec[] = []; let rStatus = "held"; let rNext = "T8"; let summary = "";
+      if (!f) {
+        reasons.push(`T6: no feedback has come in for ${role.name} yet, so there is nothing to review.`);
+        lookedAt.push("Feedback themes: none.");
+      } else if (f.response_count < minR) {
+        // Ask first #4 and the "May, with a limit" rule: too few responses to report without identifying anyone.
+        reasons.push(`T6: only ${f.response_count} responses for ${role.name} in ${f.cycle}; at least ${minR} are needed before themes are reported, so no one can be identified.`);
+        lookedAt.push(`Feedback themes (${f.cycle}): ${f.response_count} responses, below the limit of ${minR}; not analyzed.`);
+      } else {
+        lookedAt.push(`Feedback themes (${f.cycle}): ${f.response_count} responses, average confidence ${f.avg_confidence ?? "?"}.`);
+        // ---- T7 Identify Adoption Concerns (AI) ----
+        const t7 = await askAI<{ concerns: Concern[]; contradictory: boolean; summary: string }>(usage.model, SYSTEM_PROMPT,
+          `Task T7 — identify and prioritize adoption concerns for the ${role.name} role from aggregated feedback only. Never name, rank or single out an employee.\n\n<feedback_summary>\n${JSON.stringify({ ...f, training_status: tsr?.[0] ?? null }, null, 1)}\n</feedback_summary>`,
+          CONCERNS_SCHEMA, usage);
+        concerns = t7.concerns ?? []; summary = t7.summary;
+        const needReview = concerns.filter((x) => x.low_evidence || x.sensitive || x.staffing_or_policy);
+        if (t7.contradictory) reasons.push("T8: the feedback contradicts itself or the training records, so the café manager reviews it first.");
+        needReview.forEach((x) => reasons.push(`T8: “${x.concern}” needs your review (${[x.low_evidence ? "thin evidence" : "", x.sensitive ? "sensitive" : "", x.staffing_or_policy ? "staffing or policy" : ""].filter(Boolean).join(", ")}).`));
+        if (!reasons.length) {
+          // ---- T9 Recommend Change-Management Actions (AI) ----
+          recs = await recommend(usage.model, role.name, concerns, null, usage);
+          rStatus = "recommendations_ready"; rNext = "manager";
+          reasons.push(`${concerns.length} concern${concerns.length === 1 ? "" : "s"} found; ${recs.length} recommendation${recs.length === 1 ? "" : "s"} drafted for you. They are recommendations, not actions taken.`);
+        }
+      }
+      let rid: string | null = null;
+      if (!dryRun) {
+        const { data: saved, error: se } = await db.from("cb_cases").insert({
+          kind: "feedback_review", trigger: body.trigger === "new_feedback" ? "new_feedback" : "weekly_review", cycle: f?.cycle ?? cycle,
+          role_id: role.id, request, status: rStatus, next_task: rStatus === "held" ? "T8" : rNext, reasons, looked_at: lookedAt,
+          concerns, hold_reason: rStatus === "held" ? reasons.join(" ") : null,
+          inputs_used: { feedback_cycle: f?.cycle ?? null, responses: f?.response_count ?? 0, started_by: reviewerId },
+          model: usage.model, ms: Date.now() - t0, input_tokens: usage.input_tokens, output_tokens: usage.output_tokens,
+        }).select("id").single();
+        if (se) { console.error(se); throw new AgentError("The database couldn't save this review.", 500); }
+        rid = saved.id;
+        if (recs.length) {
+          const { error: re } = await db.from("cb_recommendations").insert(recs.map((x) => ({ ...x, case_id: rid, role_id: role.id, status: "recommended" })));
+          if (re) console.error("Recommendations not saved", re);
+        }
+      }
+      return reply(200, { ok: true, status: rStatus, reasons, dry_run: dryRun, ms: Date.now() - t0, usage, case_id: rid, role: role.name,
+        cycle: f?.cycle ?? cycle, next_task: rStatus === "held" ? "T8" : rNext, concerns, recommendations: recs, summary, looked_at: lookedAt });
+    }
 
     const { data: materials } = await db.from("cb_materials").select("id, title, procedure, source, approved")
       .eq("role_id", role.id).eq("active", true).order("id");
@@ -499,6 +667,16 @@ ${request}
         }).select("id").single();
         if (error) { console.error("Case insert failed", error); throw new AgentError("The database couldn't save this case. Check the function logs.", 500); }
         caseId = data.id;
+      }
+      // ---- T5 Deliver Training Package: auto-post when the switch is on ----
+      if (status === "package_ready" && p) {
+        if (S.auto_post_training !== true) lookedAt.push("Auto-post is off: the package waits for the café manager to post it.");
+        else if (dryRun) lookedAt.push("Test mode: the package would be auto-posted to the staff training channel (simulated); nothing was posted.");
+        else if (caseId) {
+          const dl = await deliver(db, { id: caseId, role_id: role.id, cycle, package: p });
+          reasons.push(dl.reason);
+          if (dl.ok) { status = "delivered"; nextTask = "T6"; }
+        }
       }
       return reply(200, {
         ok: true, status, reasons, dry_run: dryRun, ms: Date.now() - t0, usage,

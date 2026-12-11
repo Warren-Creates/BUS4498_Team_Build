@@ -40,8 +40,8 @@
   .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
   .pill{display:inline-block;font-size:12px;font-weight:650;padding:2px 9px;border-radius:999px;background:var(--mute);color:var(--ink2);text-transform:uppercase;letter-spacing:.4px}
   .pill.held{background:var(--warn-soft);color:var(--warn)}
-  .pill.package_ready,.pill.delivered,.pill.completed{background:var(--ok-soft);color:var(--ok)}
-  .pill.rejected,.pill.refused,.pill.error{background:var(--bad-soft);color:var(--bad)}
+  .pill.package_ready,.pill.delivered,.pill.completed,.pill.recommendations_ready,.pill.accepted_by_manager{background:var(--ok-soft);color:var(--ok)}
+  .pill.rejected,.pill.refused,.pill.error,.pill.declined{background:var(--bad-soft);color:var(--bad)}
   .case-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
   .case-head .when{margin-left:auto}
   ul.tight{margin:4px 0;padding-left:20px}
@@ -55,6 +55,9 @@
   .msg.err{color:var(--bad)} .msg.good{color:var(--ok)}
   .hidden{display:none!important}
   #login{max-width:380px;margin:60px auto}
+  .post{white-space:pre-wrap;font-size:14px;background:#fff;border:1px dashed var(--line);border-radius:10px;padding:10px 12px;margin-top:8px}
+  .rec{border-top:1px solid var(--line);padding:10px 0}
+  .rec:first-child{border-top:none}
   .toggle{display:flex;align-items:center;gap:8px;font-weight:600}
   .toggle input{width:auto}
   @media (max-width:640px){ main{padding:14px} .setting{grid-template-columns:1fr} }
@@ -97,8 +100,13 @@
 
     <div data-panel="new">
       <div class="card">
-        <h2>Ask the agent for role training</h2>
-        <p class="muted">The agent reads the approved POS materials for the role, analyzes needs (T1–T2), and either drafts a training package (T4) or holds the case for you (T3).</p>
+        <h2>Ask the agent</h2>
+        <p class="muted">Training: the agent reads the approved POS materials for the role, analyzes needs (T1–T2), and drafts a training package (T4) that is posted to the staff training channel (T5), or holds the case for you (T3). Weekly review: it reads the role's aggregated feedback (T6), finds adoption concerns (T7), and drafts recommendations (T9), or holds them for you (T8).</p>
+        <label for="kind">What should the agent do?</label>
+        <select id="kind">
+          <option value="training">Make role training (T1–T5)</option>
+          <option value="feedback_review">Weekly feedback review: concerns and recommendations (T6–T9)</option>
+        </select>
         <label for="role">Role</label>
         <select id="role"></select>
         <label for="request">What do you need?</label>
@@ -155,7 +163,8 @@
   var sb = supabase.createClient(SUPABASE_URL, PUBLISHABLE_KEY);
   var session = null;
   var STATUS_WORDS = { package_ready: "Package ready", held: "Waiting for you", refused: "Refused", paused: "Paused",
-    rejected: "Rejected", closed: "Closed", running: "Running", delivered: "Delivered", completed: "Completed", error: "Error" };
+    rejected: "Rejected", closed: "Closed", running: "Running", delivered: "Posted to training channel", completed: "Completed", error: "Error",
+    recommendations_ready: "Recommendations ready", recommended: "Recommended", accepted_by_manager: "Accepted", declined: "Declined" };
 
   // ---------- tiny DOM helpers (text only, never innerHTML: hosting-rules.md rule 10) ----------
   function el(tag, attrs, kids) {
@@ -242,18 +251,24 @@
       (r.data || []).forEach(function (x) { sel.appendChild(el("option", { value: x.id, text: x.name })); });
     });
   }
+  $("kind").addEventListener("change", function () {
+    var review = $("kind").value === "feedback_review";
+    $("request").placeholder = review ? "Optional note, e.g. Weekly feedback review for this role." : "e.g. Our cashiers keep asking where online orders show up and how to hand them off. Make a short training package for them.";
+  });
   $("run").addEventListener("click", function () {
-    var request = $("request").value.trim();
+    var review = $("kind").value === "feedback_review";
+    var request = $("request").value.trim() || (review ? "Weekly feedback review" : "");
     if (!request) { msg($("run-msg"), "Write what you need first.", "err"); return; }
     $("run").disabled = true; msg($("run-msg"), "The agent is working… (10–30 seconds)");
     clear($("run-result"));
-    callAgent({ role: $("role").value, request: request, dry_run: $("dry").checked }).then(function (a) {
+    callAgent({ role: $("role").value, request: request, task: review ? "feedback_review" : "training", dry_run: $("dry").checked }).then(function (a) {
       $("run").disabled = false;
       if (!a.ok) { msg($("run-msg"), a.message || "Something went wrong.", "err"); return; }
       msg($("run-msg"), (a.dry_run ? "Test mode: nothing was saved. " : "Saved as a case. ") + "Took " + Math.round((a.ms || 0) / 100) / 10 + " s.", "good");
       $("run-result").appendChild(caseCard({
         status: a.status, role_id: a.role, request: request, reasons: a.reasons, looked_at: a.looked_at,
-        package: a.package, created_at: new Date().toISOString(), id: a.case_id, needs_assessment: a.needs
+        package: a.package, created_at: new Date().toISOString(), id: a.case_id, needs_assessment: a.needs,
+        kind: review ? "feedback_review" : "training", concerns: a.concerns, _recs: a.recommendations
       }, !a.dry_run));
     });
   });
@@ -277,7 +292,14 @@
     card.appendChild(el("div", { class: "case-head" }, [pill(c.status), el("strong", { text: c.role_id || "No role" }), el("span", { class: "muted when", text: when(c.created_at) })]));
     if (c.request) card.appendChild(el("p", { text: c.request }));
     if (c.reasons && c.reasons.length) card.appendChild(el("div", null, [el("h3", { text: c.status === "held" ? "Why it's waiting for you" : "Reasons" }), list(c.reasons)]));
+    if (c.kind === "feedback_review") card.appendChild(el("div", { class: "muted", text: "Weekly feedback review" + (c.cycle ? " · " + c.cycle : "") }));
+    if (c.concerns && c.concerns.length) card.appendChild(el("div", null, [el("h3", { text: "Adoption concerns (role level, no names)" }),
+      el("ul", { class: "tight" }, c.concerns.map(function (x) { return el("li", { text: "[" + x.priority + "] " + x.concern + " (evidence: " + x.evidence + ")" }); }))]));
+    var recBox = el("div"); card.appendChild(recBox);
+    if (c._recs && c._recs.length) renderRecs(recBox, c._recs.map(function (x) { return Object.assign({ status: "recommended" }, x); }), false);
+    else if (saved && c.id && c.kind === "feedback_review") loadRecs(recBox, c.id);
     var pkg = renderPackage(c.package); if (pkg && c.status !== "held") card.appendChild(pkg);
+    if (saved && c.id && (c.status === "delivered" || c.status === "package_ready")) { var dBox = el("div"); card.appendChild(dBox); loadDelivery(dBox, c); }
     if (pkg && c.status === "held") card.appendChild(el("details", null, [el("summary", { text: "Draft package (not verified)" }), pkg]));
     if (c.looked_at && c.looked_at.length) card.appendChild(el("details", null, [el("summary", { text: "What the agent looked at" }), list(c.looked_at)]));
     if (c.decision) card.appendChild(el("p", { class: "muted", text: "Decision: " + c.decision + (c.decided_at ? " on " + when(c.decided_at) : "") + (c.decision_reason ? ". Reason: " + c.decision_reason : "") }));
@@ -287,6 +309,51 @@
       card.appendChild(reportBox(c));
     }
     return card;
+  }
+
+  // ---------- T5 deliveries ----------
+  function loadDelivery(box, c) {
+    sb.from("cb_deliveries").select("*").eq("case_id", c.id).maybeSingle().then(function (r) {
+      clear(box);
+      if (r.data) {
+        box.appendChild(el("h3", { text: "Posted to the staff training channel" + (r.data.simulated ? " (simulated: Slack not connected)" : "") }));
+        box.appendChild(el("div", { class: "muted", text: when(r.data.delivered_at) + " · " + r.data.cycle }));
+        if (r.data.message) box.appendChild(el("div", { class: "post", text: r.data.message }));
+      } else if (c.status === "package_ready") {
+        var out = el("div", { class: "msg" });
+        var b = el("button", { type: "button", text: "Post to training channel", onclick: function () {
+          b.disabled = true; msg(out, "Posting…");
+          callAgent({ action: "deliver", case_id: c.id }).then(function (a) {
+            if (!a.ok) { b.disabled = false; msg(out, a.message || "Couldn't post.", "err"); return; }
+            msg(out, (a.reasons || []).join(" "), "good"); setTimeout(loadCases, 1000);
+          });
+        } });
+        box.appendChild(el("div", { class: "row" }, [b])); box.appendChild(out);
+      }
+    });
+  }
+
+  // ---------- T9 recommendations ----------
+  function loadRecs(box, caseId) {
+    sb.from("cb_recommendations").select("*").eq("case_id", caseId).order("created_at").then(function (r) { if (r.data && r.data.length) renderRecs(box, r.data, true); });
+  }
+  function renderRecs(box, recs, canDecide) {
+    clear(box);
+    box.appendChild(el("h3", { text: "Recommendations (not actions taken)" }));
+    recs.forEach(function (x) {
+      var out = el("span", { class: "msg" });
+      var kids = [el("div", null, [pill(x.status || "recommended"), " ", el("strong", { text: x.action })]),
+        el("div", { class: "muted", text: "For: " + x.concern + " · Owner: " + x.owner + " · Urgency: " + x.urgency }),
+        el("div", { class: "muted", text: "Evidence: " + x.evidence + (x.expected_benefit ? " · Expected benefit: " + x.expected_benefit : "") })];
+      if (canDecide && x.id && x.status === "recommended") {
+        var set = function (st) { sb.from("cb_recommendations").update({ status: st }).eq("id", x.id).then(function (u) {
+          if (u.error) msg(out, "Couldn't save.", "err"); else { x.status = st; renderRecs(box, recs, canDecide); } }); };
+        kids.push(el("div", { class: "row" }, [
+          el("button", { type: "button", class: "ok", text: "Accept", onclick: function () { set("accepted_by_manager"); } }),
+          el("button", { type: "button", class: "ghost", text: "Decline", onclick: function () { set("declined"); } }), out]));
+      }
+      box.appendChild(el("div", { class: "rec" }, kids));
+    });
   }
 
   function decisionBox(c) {
