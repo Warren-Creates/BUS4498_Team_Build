@@ -69,12 +69,13 @@ Each feature is shown by these cases:
 - **Steps:**
   1. Run the agent.
   2. Open **What the agent looked at**.
-  3. Click **Approve & post to Slack** without editing.
+  3. If it is **WAITING FOR YOU**, under **Your decision** enter `Approved: telling staff to ask a shift lead when a ticket looks wrong is fine as the When stuck note.` and click **Approve**. Wait for **PACKAGE READY**.
+  4. Click **Approve & post to Slack** without editing.
 - **Expected result:**
-  - The status is **PACKAGE READY**.
-  - The looked-at section shows "Lessons: 1 relevant of 1 active" and "Skill used: create-role-training-package…".
-  - The package follows the lesson from N3: each step is one short sentence, and it tells staff to ask a shift lead when a ticket looks wrong.
-  - After approving, the page says "Posted to Slack #staff-training", and the post appears in Slack.
+  - The looked-at section shows "Lessons: 1 relevant of 1 active". The lesson learned in N3 (from an earlier session) is applied to this new case.
+  - Because the lesson adds caution, the agent holds the case: **WAITING FOR YOU**, with the reason "No approved material covers: step telling staff to ask a shift lead when a ticket looks wrong… held for the café manager's approval." This hold is the lesson working.
+  - After approval, the case becomes **PACKAGE READY**. The package's steps are one short sentence each, cite KIT-01 and KIT-02, and tell staff to ask a shift lead when a ticket looks wrong. "Skill used: create-role-training-package" appears in the looked-at list.
+  - After **Approve & post**, the page says "Posted to Slack #staff-training", and the kitchen guide appears in Slack.
 
 ### N5: Weekly feedback review produces recommendations, never actions
 - **Shows:** Weekly review (T6–T9), human checkpoint on concerns

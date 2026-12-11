@@ -114,6 +114,7 @@
         <div class="row">
           <button id="run" type="button">Run the agent</button>
           <label class="toggle"><input id="dry" type="checkbox"> Test mode (decide, save nothing)</label>
+          <select id="model" aria-label="Model for test mode" style="width:auto"><option value="">Model: Sonnet (default)</option><option value="claude-haiku-5-5">Model: Haiku (test mode)</option><option value="claude-opus-5-5">Model: Opus (test mode)</option></select>
         </div>
         <div id="run-msg" class="msg"></div>
       </div>
@@ -252,6 +253,9 @@
   sb.auth.getSession().then(function (r) { if (r.data.session) start(r.data.session); });
   sb.auth.onAuthStateChange(function (_e, s) { if (s) session = s; });
 
+  // After an action on a case, show the up-to-date list (also when the action was taken on the New request result).
+  function showCases() { var b = document.querySelector('nav button[data-tab="cases"]'); if (b) b.click(); else loadCases(); }
+
   // ---------- tabs ----------
   document.querySelectorAll("nav button").forEach(function (b) {
     b.addEventListener("click", function () {
@@ -279,10 +283,10 @@
     if (!request) { msg($("run-msg"), "Write what you need first.", "err"); return; }
     $("run").disabled = true; msg($("run-msg"), "The agent is working… (10–30 seconds)");
     clear($("run-result"));
-    callAgent({ role: $("role").value, request: request, task: review ? "feedback_review" : "training", dry_run: $("dry").checked }).then(function (a) {
+    callAgent({ role: $("role").value, request: request, task: review ? "feedback_review" : "training", dry_run: $("dry").checked, model: ($("dry").checked && $("model").value) ? $("model").value : undefined }).then(function (a) {
       $("run").disabled = false;
       if (!a.ok) { msg($("run-msg"), a.message || "Something went wrong.", "err"); return; }
-      msg($("run-msg"), (a.dry_run ? "Test mode: nothing was saved. " : "Saved as a case. ") + "Took " + Math.round((a.ms || 0) / 100) / 10 + " s.", "good");
+      msg($("run-msg"), (a.dry_run ? "Test mode: nothing was saved. " : "Saved as a case. ") + "Took " + Math.round((a.ms || 0) / 100) / 10 + " s" + (a.usage ? " · " + a.usage.model + " · " + a.usage.input_tokens + " in / " + a.usage.output_tokens + " out tokens" : "") + ".", "good");
       $("run-result").appendChild(caseCard({
         status: a.status, role_id: $("role").value, request: request, reasons: a.reasons, looked_at: a.looked_at,
         package: a.package, created_at: new Date().toISOString(), id: a.case_id, needs_assessment: a.needs,
@@ -362,7 +366,7 @@
       post.disabled = true; rej.disabled = true; msg(out, "Posting to Slack…");
       callAgent({ action: "deliver", case_id: c.id, message: text.value.trim() === original.trim() ? undefined : text.value }).then(function (a) {
         if (!a.ok) { post.disabled = false; rej.disabled = false; msg(out, a.message || (a.reasons || []).join(" ") || "Couldn't post.", "err"); return; }
-        msg(out, (a.reasons || []).join(" "), "good"); setTimeout(loadCases, 1200);
+        msg(out, (a.reasons || []).join(" "), "good"); setTimeout(showCases, 1200);
       });
     } });
     var rej = el("button", { type: "button", class: "bad", text: "Reject", onclick: function () {
@@ -370,7 +374,7 @@
       post.disabled = true; rej.disabled = true; msg(out, "Recording your rejection…");
       callAgent({ action: "decide", case_id: c.id, decision: "rejected", reason: why.value.trim() }).then(function (a) {
         if (!a.ok) { post.disabled = false; rej.disabled = false; msg(out, a.message || "Couldn't save.", "err"); return; }
-        msg(out, (a.reasons || []).join(" ") + (a.lesson ? " The agent learned: “" + a.lesson.lesson + "”" : ""), "good"); setTimeout(loadCases, 1500);
+        msg(out, (a.reasons || []).join(" ") + (a.lesson ? " The agent learned: “" + a.lesson.lesson + "”" : ""), "good"); setTimeout(showCases, 6000);
       });
     } });
     return el("div", null, [
@@ -391,7 +395,7 @@
       callAgent({ action: "followup", case_id: c.id, text: t.value.trim() }).then(function (a) {
         b.disabled = false;
         if (!a.ok) { msg(out, a.message || "Couldn't revise.", "err"); return; }
-        msg(out, (a.reasons || []).join(" ") + " " + (a.looked_at || []).join(" "), "good"); setTimeout(loadCases, 1200);
+        msg(out, (a.reasons || []).join(" ") + " " + (a.looked_at || []).join(" "), "good"); setTimeout(showCases, 1200);
       });
     } });
     var prior = (c.followups || []).map(function (f) { return el("li", { text: when(f.at) + ": " + f.text }); });
@@ -433,7 +437,7 @@
       callAgent({ action: "decide", case_id: c.id, decision: decision, reason: why.value.trim() }).then(function (a) {
         if (!a.ok) { buttons.forEach(function (b) { b.disabled = false; }); msg(out, a.message || "Couldn't save the decision.", "err"); return; }
         msg(out, (a.reasons || []).join(" ") + (a.lesson ? " The agent learned: “" + a.lesson.lesson + "”" : ""), "good");
-        setTimeout(loadCases, 1200);
+        setTimeout(showCases, 1200);
       });
     }
     var buttons = [
