@@ -549,6 +549,25 @@ Deno.serve(async (req) => {
       return reply(200, { ok: dl.ok, status: dl.ok ? "delivered" : "error", message: dl.ok ? undefined : dl.reason, reasons: [dl.reason], dry_run: false, ms: Date.now() - t0, usage });
     }
 
+    // ================= Reset test data (reviewer only) =================
+    // Clears cases, Slack post records, recommendations and learned lessons so the test cases in HANDOFF.md
+    // can be run again from the start. The synthetic café data (roles, materials, training status, feedback)
+    // and the switches are kept. Messages already in Slack stay in Slack.
+    if (body.action === "reset") {
+      if (dryRun || !reviewerId) throw new AgentError("Resetting needs the café manager's sign-in.");
+      if (String(body.confirm ?? "") !== "RESET") throw new AgentError("Type RESET to confirm.");
+      // deno-lint-ignore no-explicit-any
+      const all = (q: any) => q.not("id", "is", null);
+      const steps: [string, string][] = [["cb_recommendations", "recommendations"], ["cb_deliveries", "Slack post records"], ["cb_lessons", "lessons"], ["cb_cases", "cases"]];
+      const done: string[] = [];
+      for (const [t, label] of steps) {
+        const { error, count } = await all(db.from(t).delete({ count: "exact" }));
+        if (error) { console.error("Reset failed", t, error); throw new AgentError(`Reset stopped at ${label}: ${error.message}`, 500); }
+        done.push(`${count ?? 0} ${label}`);
+      }
+      return reply(200, { ok: true, status: "reset", reasons: [`Test data reset: removed ${done.join(", ")}. The café data and switches were kept.`], dry_run: false, ms: Date.now() - t0, usage });
+    }
+
     if (!request) throw new AgentError("Write the request first (what the café manager needs).");
     if (request.length > MAX_REQUEST) throw new AgentError(`Keep the request under ${MAX_REQUEST} characters.`);
 

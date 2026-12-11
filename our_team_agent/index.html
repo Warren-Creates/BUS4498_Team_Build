@@ -134,6 +134,14 @@
         <p class="muted">The agent reads these on every run. Every change needs a reason and is recorded with who changed it and when.</p>
         <div id="settings"></div>
       </div>
+      <div class="card">
+        <h2>Reset test data</h2>
+        <p class="muted">For testers: removes all cases, Slack post records, recommendations and learned lessons, so the test cases in HANDOFF.md can start fresh (one Slack post per role per week is allowed again). The made-up café data and the switches are kept. Messages already posted in Slack stay there.</p>
+        <label for="resetConfirm">Type RESET to confirm</label>
+        <input id="resetConfirm" autocomplete="off" placeholder="RESET">
+        <div class="row"><button type="button" class="bad" id="resetBtn">Reset test data</button></div>
+        <div id="resetOut" class="msg"></div>
+      </div>
     </div>
 
     <div data-panel="lessons" class="hidden">
@@ -193,6 +201,16 @@
       .then(function (r) { return r.json().catch(function () { return { ok: false, message: "The agent sent back something unreadable (" + r.status + ")." }; }); })
       .catch(function () { return { ok: false, message: "Couldn't reach the agent. Check your connection." }; });
   }
+
+  $("resetBtn").addEventListener("click", function () {
+    var out = $("resetOut"), b = $("resetBtn");
+    if ($("resetConfirm").value.trim() !== "RESET") { msg(out, "Type RESET first.", "err"); return; }
+    b.disabled = true; msg(out, "Resetting…");
+    callAgent({ action: "reset", confirm: "RESET" }).then(function (a) {
+      b.disabled = false; $("resetConfirm").value = "";
+      msg(out, a.ok ? (a.reasons || []).join(" ") : (a.message || "Couldn't reset."), a.ok ? "good" : "err");
+    });
+  });
 
   function renderPackage(p) {
     if (!p) return null;
@@ -337,7 +355,7 @@
   // ---------- Human checkpoint before anything reaches staff ----------
   function checkpointBox(c) {
     var text = el("textarea", { style: "min-height:180px" }); text.value = postText(c);
-    var why = el("input", { placeholder: "Reason (needed to reject)" });
+    var why = el("input", { placeholder: "e.g. Too long for a shift huddle; keep it to the two main steps." });
     var out = el("div", { class: "msg" });
     var original = text.value;
     var post = el("button", { type: "button", class: "ok", text: "Approve & post to Slack", onclick: function () {
@@ -358,7 +376,8 @@
     return el("div", null, [
       el("h3", { text: "Your approval: this is exactly what will be posted to Slack #staff-training" }),
       el("p", { class: "muted", text: "Nothing reaches staff until you click Approve & post. You can edit the message first, or reject it with a reason (the agent learns from rejections)." }),
-      text, el("div", { class: "row" }, [post]), why, el("div", { class: "row" }, [rej]), out
+      el("label", { text: "Message (edit it here if you like)" }), text, el("div", { class: "row" }, [post]),
+      el("h3", { text: "Or reject it" }), el("label", { text: "Reason for rejecting (the agent learns a lesson from it)" }), why, el("div", { class: "row" }, [rej]), out
     ]);
   }
 
