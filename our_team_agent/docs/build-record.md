@@ -25,7 +25,7 @@ GitHub Pages (website) + Supabase project `umrjoowkgipcaxzmumub` (backend).
 | # | Group | Status |
 |---|---|---|
 | 1 | Foundation: tables, switches, synthetic data, fixed rules file | Built and verified 2026-12-11 |
-| 2 | `agent` Edge Function: T1 → T2 → T3 hold / T4 package, test mode | Planned |
+| 2 | `agent` Edge Function: T1 → T2 → T3 hold / T4 package, test mode | Built and verified 2026-12-11 (v4) |
 | 3 | Manager website: sign-in, held cases, decisions, switches, lessons, reports | Planned |
 | 4 | T5–T9: delivery, feedback themes, concerns, recommendations | Planned |
 
@@ -40,7 +40,18 @@ Checks run inside a rolled-back transaction, all passed:
 6. A visitor (no sign-in) cannot read cases.
 Security advisor: new `cb_` objects clean after locking trigger functions; remaining warnings belong to pre-existing project objects.
 
+## Group 2 (2026-12-11)
+- Model decision: Claude Sonnet 5.5 (`claude-sonnet-5-5`) runs the agent; test mode may also use `claude-haiku-5-5` and `claude-opus-5-5`.
+- Function `agent` deployed with JWT verification off; source in `supabase/functions/agent/index.ts`.
+- Reads: `role`, `request` (optional `trigger`, `cycle`). Test mode: `dry_run: true` (+ optional `model`). Real runs need a signed-in reviewer (`x-user-token` header).
+- Statuses: `package_ready`, `held`, `refused`, `paused`. Answers include `reasons`, `ms`, `usage`, `looked_at`.
+- Spending limits: 50 real runs per day; 120 test runs per hour per running copy.
+- Fixes during verification: AI key replaced and account funded (Anthropic had rejected the old key, then reported no credit); synthetic cashier counts corrected (7 responses vs 5 staff → 9 staff, 4 trained); only gaps in what the request asks for can hold a case, other gaps become non-blocking notes; routine POS steps that serve a customer no longer count as "customer-facing statements".
+- Verification (test mode, Sonnet 5.5, run by Warren from Terminal, 2026-12-11):
+  - Normal — cashier online-order handoff → `package_ready`, cites CSH-04 and CSH-02 (all approved), 9.5 s, 4,700 in / 925 out tokens; misspelled-name feedback question shown as a non-blocking note.
+  - Must-escalate — cashier split-bill training → `held` (T3): no approved material covers split payments; unapproved draft CSH-06 not used. 7.8 s, 2,667 in / 518 out tokens.
+
 ## Setup the team still owes
-- Anthropic API key in Supabase → Edge Functions → Secrets (needed for group 2).
+- Anthropic API key in Supabase → Edge Functions → Secrets: shared with Event Radar; confirm it is present.
 - Café manager test account in Supabase Auth (needed for group 3).
 - GitHub Pages turned on for `main` / root (needed for group 3).
