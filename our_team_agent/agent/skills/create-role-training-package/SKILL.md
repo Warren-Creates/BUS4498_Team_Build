@@ -47,7 +47,8 @@ Use any of these, in any order, as the case requires.
 - A package with a title "<Role> Quick Guide: <topic>", a two-sentence intro, numbered steps with material ids, practice scenarios, a When stuck line, and a Not covered list
 - Returned as JSON fields: title, intro, steps (material_id, instruction), practice, escalation, uncovered_needs, mentions_staffing_policy_or_customers
 - Labelled DRAFT FOR REVIEW: the café manager approves, edits or rejects the Slack post before staff see it
-- Must pass the code checks: every cited id is approved and active for this role; anything in uncovered_needs, or any staffing, policy or customer mention, holds the case for the café manager
+- Must pass the code checks: every cited id is approved and active for this role; anything in uncovered_needs, a staffing decision, a policy change, or a new statement to customers holds the case for the café manager
+- Routine POS steps that involve serving a customer (an order handoff, the automatic pickup text) are not a customer statement: set mentions_staffing_policy_or_customers to false for them
 
 ## Boundaries
 
